@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <title>NSE Risk Digest</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:16px;background:#0f172a;color:#e2e8f0}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+    h1{font-size:1.15rem;margin:0}
+    .meta{font-size:.82rem;color:#94a3b8;margin:4px 0 12px}
+    button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-weight:600;cursor:pointer}
+    .filters{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+    .chip{background:#1e293b;color:#cbd5e1;border:1px solid #334155;border-radius:999px;padding:5px 12px;font-size:.82rem;cursor:pointer}
+    .chip.active{background:#e2e8f0;color:#0f172a;border-color:#e2e8f0}
+    .card{background:#1e293b;border-radius:10px;padding:12px;margin-bottom:8px}
+    .row{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+    .sub{font-size:.82rem;color:#cbd5e1;margin-top:4px}
+    .badge{padding:2px 8px;border-radius:6px;font-size:.78rem}
+    .HIGH{background:#7f1d1d;color:#fecaca}.MED{background:#78350f;color:#fde68a}.LOW{background:#14532d;color:#bbf7d0}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>NSE Risk Digest</h1>
+    <button id="refreshBtn" type="button">Refresh</button>
+  </header>
+  <div class="meta" id="status">Loading offline cache...</div>
+  <div class="filters">
+    <button class="chip active" data-filter="ALL">ALL</button>
+    <button class="chip" data-filter="HIGH">HIGH</button>
+    <button class="chip" data-filter="MED">MED</button>
+    <button class="chip" data-filter="LOW">LOW</button>
+  </div>
+  <div id="list"></div>
+
+  <script>
+    const KEY = "nse_risk_digest_cache_v1";
+    let currentData = null;
+    let currentFilter = "ALL";
+
+    function render(data, note) {
+      currentData = data;
+      const items = (data && Array.isArray(data.items)) ? data.items : [];
+      const filtered = currentFilter === "ALL" ? items : items.filter(x => x.risk_label === currentFilter);
+      document.getElementById("status").textContent =
+        `${note} | Updated: ${data?.generated_utc || "unknown"} | Showing ${filtered.length}/${items.length}`;
+
+      document.getElementById("list").innerHTML = filtered.map(it => {
+        const tags = [it.ev ? `ev:${it.ev}` : "", it.ca ? `ca:${it.ca}` : ""].filter(Boolean).join(" • ");
+        const reasons = Array.isArray(it.reasons) ? it.reasons.join(", ") : "";
+        const lbl = it.risk_label || "NA";
+        return `<div class="card">
+          <div class="row">
+            <span>${it.ticker}</span>
+            <span class="badge ${lbl}">${it.risk_score ?? "N/A"} (${lbl})</span>
+          </div>
+          <div class="sub">Close: ${it.close ?? "-"} | 52w DD: ${it.drawdown_52w_pct ?? "-"}%</div>
+          ${tags ? `<div class="sub">${tags}</div>` : ""}
+          ${reasons ? `<div class="sub">${reasons}</div>` : ""}
+        </div>`;
+      }).join("");
+    }
+
+    async function fetchDigest(forceNote) {
+      try {
+        const res = await fetch("./digest.json?t=" + Date.now(), { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        if (!data.generated_utc || !Array.isArray(data.items)) throw new Error("Bad JSON");
+        localStorage.setItem(KEY, JSON.stringify(data));
+        render(data, forceNote);
+      } catch (err) {
+        const cached = localStorage.getItem(KEY);
+        if (cached) {
+          render(JSON.parse(cached), "Offline cache (sync failed: " + err.message + ")");
+        } else {
+          document.getElementById("status").textContent = "No digest available yet (" + err.message + ")";
+        }
+      }
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", () => fetchDigest("Synced"));
+    document.querySelectorAll(".chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".chip").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        if (currentData) render(currentData, navigator.onLine ? "Online" : "Offline");
+      });
+    });
+
+    const cached = localStorage.getItem(KEY);
+    if (cached) render(JSON.parse(cached), "Cached");
+    fetchDigest("Synced");
+  </script>
+</body>
+</html>
